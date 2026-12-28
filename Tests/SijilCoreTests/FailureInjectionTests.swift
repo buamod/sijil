@@ -386,22 +386,26 @@ struct FailureInjectionTests {
   func conflictCopiesNotDoubleImported() async throws {
     let root = FileManager.default.temporaryDirectory
       .appending(path: "sijil-conflict-\(UUID().uuidString)", directoryHint: .isDirectory)
-    let clips = root.appending(path: "Clips/2026/10/18", directoryHint: .isDirectory)
-    try FileManager.default.createDirectory(at: clips, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: root) }
 
     let store = try SQLiteClipStore(inMemory: true)
     let vault = VaultStore(store: store, writer: VaultWriter(rootURL: root))
 
     let item = textItem("contested clip")
-    try await await vault.prepare()
+    try await vault.prepare()
     try await vault.rawWriter.write(item)
 
     // Simulate a sync client's conflict copy, which duplicates content under a
     // different name. Identity comes from the note's frontmatter, not its path.
+    //
+    // The note's directory is derived from the item's own date rather than
+    // hard-coded: a fixed `Clips/2026/10/18` went stale the day after it was
+    // written, because `textItem` dates its clips at "now" and the writer
+    // bucketed them elsewhere.
     let name = VaultNote.fileName(for: item)
-    let original = clips.appending(path: name)
+    let original = root.appending(path: VaultNote.relativePath(for: item))
     #expect(FileManager.default.fileExists(atPath: original.path))
+    let clips = original.deletingLastPathComponent()
     // Dropbox's conflict naming convention.
     let conflictName = String(name.dropLast(3)) + " (1).md"
     try FileManager.default.copyItem(

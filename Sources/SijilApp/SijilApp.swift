@@ -26,6 +26,7 @@ struct SijilApp: App {
 
 struct MenuBarContent: View {
   @Bindable var delegate: AppDelegate
+  @Environment(\.openSettings) private var openSettingsAction
 
   var body: some View {
     Text("\(delegate.itemCount) items")
@@ -38,7 +39,13 @@ struct MenuBarContent: View {
     Button("Flush to Vault Now") { delegate.flushVault() }
     Button("Rebuild Index From Vault") { delegate.rebuildVault() }
     Divider()
-    Button("Settings…") { delegate.openSettings() }
+    // `SettingsLink`, not a button that sends `showSettingsWindow:`. The action
+    // send is consumed by SwiftUI's own delegate whether or not a window is
+    // going to appear, so it reports success while doing nothing — which is
+    // exactly the bug that shipped. `SettingsLink` is the documented way to
+    // open the Settings scene from a menu, and it presents the window itself.
+    SettingsLink { Text("Settings…") }
+      .onAppear { delegate.rememberOpenSettings(openSettingsAction) }
     Divider()
     Button("Quit sijil") { NSApp.terminate(nil) }
   }
@@ -96,11 +103,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   func flushVault() { Task { await service?.flushVault() } }
   func rebuildVault() { Task { await service?.rebuildFromVault() } }
 
+  /// The SwiftUI route to the Settings scene, captured from the menu content the
+  /// first time it appears.
+  ///
+  /// `OpenSettingsAction` is a value, so the delegate can hold one and call it
+  /// outside any view — which is what makes `--settings` work at all. Until the
+  /// menu has been opened once there is nothing to capture, and the legacy
+  /// action send below is the only route left.
+  private var openSettingsAction: OpenSettingsAction?
+
+  func rememberOpenSettings(_ action: OpenSettingsAction) {
+    openSettingsAction = action
+  }
+
   func openSettings() {
     NSApp.activate()
-    // An `.accessory` app has no menu bar of its own, so ⌘, has no target either.
-    // The explicit action send is the only route, and its return value is the
-    // only signal that the `Settings` scene is actually present.
+    if let openSettingsAction {
+      openSettingsAction()
+      return
+    }
+    // Fallback for before the menu has ever been opened. An `.accessory` app
+    // has no menu bar of its own, so ⌘, has no target either, and the explicit
+    // send is the only route.
+    //
+    // The send's return value is *not* evidence that anything will happen:
+    // SwiftUI's private delegate consumes `showSettingsWindow:` even when no
+    // window is going to appear, so it reports success while doing nothing.
+    // The `sent` check can only catch the Settings scene being absent
+    // entirely — which is still worth catching, because that is the regression
+    // that shipped once and looked exactly like a dead button.
     let sent = NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
     if !sent {
       presentError(SettingsUnavailableError())
@@ -116,6 +147,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   func applicationDidFinishLaunching(_ notification: Notification) {
     // `.accessory` keeps us out of the Dock and the app switcher.
     NSApp.setActivationPolicy(.accessory)
+
+    // Before the store opens: the migration copies the old folder's contents
+    // across, so it has to run before anything reads the new location —
+    // otherwise the first launch after the rename would open a fresh, empty
+    // database and the migration would then correctly refuse to merge into it.
+    checkForLegacyMigration()
 
     do {
       let service = try ClipboardService(settings: settings)
@@ -138,15 +175,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
   }
 
-  func applicationWillTerminate(_ notification: Notification) {
+  func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+    // The vault flush is async, so hold termination open until it completes.
+    //
+    // The previous shape — a fire-and-forget Task from inside
+    // `applicationWillTerminate` that called `NSApp.terminate` again when done —
+    // had two failure modes: the Task races process exit, so the flush was
+    // lost rather than merely late, and the second `terminate` re-entered
+    // termination. `terminateLater` plus an explicit reply is the one pattern
+    // that both flushes and exits.
+    guard let service else { return .terminateNow }
     hotKey.unregister()
     keyMonitor.stop()
     Task {
-      // Flush the vault before exiting so nothing pending is lost. The monitor
-      // is already stopped, so no new work can arrive during the flush.
-      await service?.stop()
-      NSApp.terminate(nil)
+      // The monitor is already stopped, so no new work can arrive during the
+      // flush.
+      await service.stop()
+      sender.reply(toApplicationShouldTerminate: true)
     }
+    return .terminateLater
   }
 
   func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
