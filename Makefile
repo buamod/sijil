@@ -22,7 +22,7 @@ CONTENTS      := $(APP_BUNDLE)/Contents
 ## machine.
 SIGN_IDENTITY ?= -
 
-.PHONY: all build release test ci clean app run install format format-fix \
+.PHONY: all build release test ci clean app run install format format-fix icon \
         signing-key signing-status install-hooks uninstall-hooks
 
 all: test app
@@ -88,10 +88,18 @@ app: release signing-status
 	@mkdir -p $(CONTENTS)/MacOS $(CONTENTS)/Resources
 	@cp $(EXECUTABLE) $(CONTENTS)/MacOS/$(EXECUTABLE_NAME)
 	@cp Resources/Info.plist $(CONTENTS)/Info.plist
+	@cp Resources/AppIcon.icns $(CONTENTS)/Resources/AppIcon.icns
 	@printf 'APPL????' > $(CONTENTS)/PkgInfo
 	@codesign --force --deep --sign $(SIGN_IDENTITY) $(APP_BUNDLE) 2>/dev/null \
 		|| echo "codesign failed; the app will run but permissions will not persist"
 	@echo "built $(APP_BUNDLE)"
+
+## Rebuilds Resources/AppIcon.icns from the 1024px master in Resources/.
+##
+## The master is the source of truth; this derives every size `iconutil`
+## expects from it, so the .icns cannot drift from the artwork.
+icon:
+	@scripts/make-icon
 
 run: app
 	@open $(APP_BUNDLE)

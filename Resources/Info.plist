@@ -6,6 +6,11 @@
   <string>en</string>
   <key>CFBundleExecutable</key>
   <string>sijil</string>
+  <!-- The icon shows up everywhere the system lists the app: the Login Items
+       pane, Accessibility, Force Quit, and Spotlight. Without it sijil was a
+       generic placeholder in each of those. -->
+  <key>CFBundleIconFile</key>
+  <string>AppIcon</string>
   <key>CFBundleIdentifier</key>
   <string>com.buamod.sijil</string>
   <key>CFBundleInfoDictionaryVersion</key>

@@ -1,0 +1,28 @@
+#!/bin/bash
+#
+# Rebuilds Resources/AppIcon.icns from the 1024px master, Resources/AppIcon.png.
+#
+# The master is the source of truth: 1024x1024 with the macOS squircle already
+# masked in and transparency outside it. This derives every size iconutil
+# expects, so the .icns never has to be edited by hand and cannot drift from
+# the master.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+master="Resources/AppIcon.png"
+out="Resources/AppIcon.icns"
+iconset="$(mktemp -d)/AppIcon.iconset"
+mkdir -p "$iconset"
+
+# Pixel size -> iconset filename. `sips -z` takes height then width, which are
+# the same here because the art is square.
+for pair in "16 icon_16x16" "32 icon_16x16@2x" "32 icon_32x32" "64 icon_32x32@2x" \
+  "128 icon_128x128" "256 icon_128x128@2x" "256 icon_256x256" "512 icon_256x256@2x" \
+  "512 icon_512x512"; do
+  set -- $pair
+  sips -z "$1" "$1" "$master" --out "$iconset/$2.png" >/dev/null
+done
+cp "$master" "$iconset/icon_512x512@2x.png"
+
+iconutil -c icns "$iconset" -o "$out"
+echo "built $out"
